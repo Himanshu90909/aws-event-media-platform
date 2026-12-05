@@ -519,7 +519,9 @@ MS_SEC = os.environ.get("MICROSOFT_CLIENT_SECRET", "")
 MS_TENANT = os.environ.get("MICROSOFT_TENANT", "common")
 GOOGLE_REDIRECT = os.environ.get("GOOGLE_REDIRECT_URI", "/api/mf/auth/callback/google")
 MS_REDIRECT = os.environ.get("MICROSOFT_REDIRECT_URI", "/api/mf/auth/callback/microsoft")
-DATABASE_URL = os.environ.get("DATABASE_URL", "")
+# Dedicated variable first: Vercel's Neon integration owns DATABASE_URL and points at a shared
+# database used by other apps, so this app's own database is configured separately.
+DATABASE_URL = os.environ.get("MEDIAFLOW_DATABASE_URL") or os.environ.get("DATABASE_URL", "")
 
 
 def _parse_ts(v: str) -> float:

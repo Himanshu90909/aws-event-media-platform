@@ -312,8 +312,8 @@ conditional state machine, `202/200/400/404` contract, and failure semantics wit
 ## Persistence (Postgres on Neon)
 
 User data (accounts, saved jobs, applications, resumes, notifications, messages) is stored in
-PostgreSQL. Set `DATABASE_URL` to a Neon connection string in the Vercel project's environment
-variables; the app talks to Neon over HTTPS (port 443), so there is no TCP connection to go stale
+PostgreSQL. Set `MEDIAFLOW_DATABASE_URL` (falls back to `DATABASE_URL`) to a Neon connection string in the Vercel
+project's environment variables; the app talks to Neon over HTTPS (port 443), so there is no TCP connection to go stale
 on serverless. Tables are created automatically on first boot. The jobs catalogue itself is a live
 feed (`api/opportunities_live.py`); a listing is written to Postgres only when a user saves,
 applies to, or reports it. `GET /api/mf/health` reports `"persistence": "postgres"` when active.
