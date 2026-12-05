@@ -602,11 +602,13 @@ const Views={
       const seen=new Set(feat.data.jobs.map(j=>j.id));
       const fresh=j=>!seen.has(j.id);
       $("#featJobs").innerHTML=feat.data.jobs.map(jcardHTML).join("")||`<div class="empty">No live opportunities right now.</div>`;
-      // closing-soon is the one section that is *about* urgency, so it may repeat featured items only if nothing else qualifies
-      const urgent=all.filter(j=>j.expiresAt*1000-Date.now()<7*86400000);
-      const soon=(urgent.filter(fresh).length?urgent.filter(fresh):urgent).slice(0,4);
+      const soon=all.filter(j=>fresh(j)&&j.expiresAt*1000-Date.now()<7*86400000).slice(0,4);
       soon.forEach(j=>seen.add(j.id));
-      $("#soonJobs").innerHTML=soon.map(jcardHTML).join("")||`<div class="empty">Nothing closing this week.</div>`;
+      // hide a section entirely instead of repeating cards already shown above
+      const secSoon=$("#soonJobs");
+      secSoon.previousElementSibling.style.display=soon.length?"":"none";
+      secSoon.style.display=soon.length?"":"none";
+      secSoon.innerHTML=soon.map(jcardHTML).join("");
       const newest=all.filter(fresh).sort((a,b)=>(b.postedAt||0)-(a.postedAt||0)).slice(0,4);
       $("#newJobs").innerHTML=newest.map(jcardHTML).join("")||`<div class="empty">Nothing new.</div>`;
     }catch(e){$("#featJobs").innerHTML=`<div class="empty">${esc(e.message)}</div>`}
