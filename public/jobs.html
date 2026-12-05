@@ -599,10 +599,14 @@ const Views={
       const [feat,recent]=await Promise.all([
         api("/jobs?limit=6"),api("/jobs?limit=40")]);
       const all=recent.data.jobs;
+      const seen=new Set(feat.data.jobs.map(j=>j.id));
+      const fresh=j=>!seen.has(j.id);
       $("#featJobs").innerHTML=feat.data.jobs.map(jcardHTML).join("")||`<div class="empty">No live opportunities right now.</div>`;
-      const soon=all.filter(j=>j.expiresAt*1000-Date.now()<7*86400000).slice(0,4);
+      const soon=all.filter(j=>fresh(j)&&j.expiresAt*1000-Date.now()<7*86400000).slice(0,4);
+      soon.forEach(j=>seen.add(j.id));
       $("#soonJobs").innerHTML=soon.map(jcardHTML).join("")||`<div class="empty">Nothing closing this week.</div>`;
-      $("#newJobs").innerHTML=all.slice(0,4).map(jcardHTML).join("")||`<div class="empty">Nothing new.</div>`;
+      const newest=all.filter(fresh).sort((a,b)=>(b.postedAt||0)-(a.postedAt||0)).slice(0,4);
+      $("#newJobs").innerHTML=newest.map(jcardHTML).join("")||`<div class="empty">Nothing new.</div>`;
     }catch(e){$("#featJobs").innerHTML=`<div class="empty">${esc(e.message)}</div>`}
   },
   async live(page=1){

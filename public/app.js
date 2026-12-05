@@ -163,17 +163,23 @@ function render() {
 }
 
 /* ---------------- polling ------------------------------------------------- */
+let polling = false;
 async function tick() {
-  const active = loadJobs().filter((j) => j.status === "QUEUED" || j.status === "PROCESSING"
-    || (j.callbackUrl && !j.callbackDelivered));
-  await Promise.all(active.map(async (job) => {
-    const data = await apiGet(job);
-    if (!data || !data.status) return;
-    diffEvents(job, data);
-    upsertJob({ ...data, cbLogged: job.cbLogged || data.callbackDelivered,
-      doneMs: data.status === "COMPLETED" ? Date.now() - job.createdAt : job.doneMs });
-  }));
-  render();
+  if (polling) return;            // never overlap: slow serverless responses caused duplicate log lines
+  polling = true;
+  try {
+    const active = loadJobs().filter((j) => j.status === "QUEUED" || j.status === "PROCESSING"
+      || (j.callbackUrl && !j.callbackDelivered));
+    await Promise.all(active.map(async (job) => {
+      const data = await apiGet(job).catch(() => null);
+      if (!data || !data.status) return;
+      const cur = loadJobs().find((j) => j.jobId === job.jobId) || job;  // diff against latest saved state
+      diffEvents(cur, data);
+      upsertJob({ ...data, cbLogged: cur.cbLogged || data.callbackDelivered,
+        doneMs: data.status === "COMPLETED" ? Date.now() - cur.createdAt : cur.doneMs });
+    }));
+    render();
+  } finally { polling = false; }
 }
 
 /* ---------------- form / burst --------------------------------------------- */

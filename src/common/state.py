@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 VALID_TRANSITIONS = {
@@ -9,7 +9,7 @@ VALID_TRANSITIONS = {
 }
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 def can_transition(current: str, target: str) -> bool:
     return target in VALID_TRANSITIONS.get(current, set())
