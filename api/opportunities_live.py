@@ -123,7 +123,8 @@ def _norm(source, ext_id, title, company, location, url, desc="", posted=None, j
         "is_verified": verified, "apply_url": url,
         "description": _text(desc, 600) or f"{title} at {company}. Apply on the original listing.",
         "age_days": max(0, (now - posted) / 86400),
-        "days_left": max(1, (expires - now) / 86400) if expires else 30,
+        "days_left": max(1, (expires - now) / 86400) if expires else 60,
+        "deadline_known": bool(expires),
         "live": True,
     }
 
@@ -137,7 +138,7 @@ def _greenhouse(slug: str, name: str):
         loc = (j.get("location") or {}).get("name") or ""
         # keep: tech roles, plus anything tagged intern; and prefer India / remote
         it = _norm("greenhouse:" + slug, j.get("id"), title, name, loc,
-                   j.get("absolute_url"), posted=_epoch(j.get("updated_at")), verified=True)
+                   j.get("absolute_url"), posted=_epoch(j.get("updated_at")), verified=False)
         if it:
             out.append(it)
     return out
@@ -152,7 +153,7 @@ def _lever(slug: str, name: str):
         loc = cats.get("location") or ""
         it = _norm("lever:" + slug, j.get("id"), title, name, loc, j.get("hostedUrl"),
                    desc=j.get("descriptionPlain") or "", posted=_epoch(j.get("createdAt")),
-                   verified=True)
+                   verified=False)
         if it:
             out.append(it)
     return out
@@ -263,7 +264,7 @@ def _ashby(slug: str, name: str):
         it = _norm("ashby:" + slug, j.get("id"), j.get("title"), name,
                    j.get("location") or ("Remote" if j.get("isRemote") else ""), j.get("jobUrl"),
                    desc=j.get("descriptionPlain") or "", posted=_epoch(j.get("publishedAt")),
-                   remote=bool(j.get("isRemote")), verified=True)
+                   remote=bool(j.get("isRemote")), verified=False)
         if it:
             out.append(it)
     return out
@@ -298,7 +299,7 @@ def _unstop():
                            posted=_epoch((r.get("regnRequirements") or {}).get("start_regn_dt")),
                            jtype=jtype, category="Internships" if jtype == "INTERNSHIP" else "Hackathons",
                            remote=(r.get("region") == "online") or jd.get("type") == "wfh",
-                           expires=_epoch(r.get("end_date")), verified=True)
+                           expires=_epoch(r.get("end_date")), verified=False)
                 if it:
                     if jd.get("show_salary") and jd.get("max_salary"):
                         it["salary_min"], it["salary_max"] = jd.get("min_salary"), jd.get("max_salary")

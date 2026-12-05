@@ -1899,7 +1899,8 @@ def job_public(j, saved=False):
             "skillsPreferred": j.get("skills_preferred") or [],
             "lastVerifiedAt": j.get("last_verified_at"),
             "sponsored": bool(j.get("sponsored", False)),
-            "live": bool(j.get("live"))}
+            "live": bool(j.get("live")),
+            "deadlineKnown": bool(j.get("deadline_known"))}
 
 
 class MFHandler(handler):

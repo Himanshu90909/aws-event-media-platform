@@ -227,7 +227,7 @@ details summary{cursor:pointer;font-size:12.5px;color:var(--ind)}
       </div>
       <div class="chips" id="catChips"></div>
     </div>
-    <div class="sechead"><h2>Featured verified opportunities</h2><a class="more" href="#/jobs">Browse all →</a></div>
+    <div class="sechead"><h2>Top picks for you</h2><a class="more" href="#/jobs">Browse all →</a></div>
     <div class="grid g3" id="featJobs"></div>
     <div class="sechead"><h2>Closing soon</h2></div>
     <div class="grid g4" id="soonJobs"></div>
@@ -487,6 +487,8 @@ async function api(path,opts={},timeout=15000){
 function toast(msg,cls=""){const d=document.createElement("div");d.className="tst "+cls;d.textContent=msg;document.getElementById("toast").appendChild(d);setTimeout(()=>d.remove(),3400)}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function fmtSal(j){if(!j.salaryMax)return"Stipend / undisclosed";const f=n=>n>=100000?(n/100000).toFixed(n%100000?1:0)+"L":n;return(j.salaryMin?f(j.salaryMin)+"–":"")+f(j.salaryMax)+" "+(j.salaryCurrency||"INR")}
+function srcName(x){x=String(x||"");const [k,v]=x.split(":");const n={unstop:"Unstop",internshala:"Internshala",devpost:"Devpost",mlh:"MLH",remotive:"Remotive",arbeitnow:"Arbeitnow",remoteok:"RemoteOK",jobicy:"Jobicy"}[k];return n||(v?v.charAt(0).toUpperCase()+v.slice(1)+" careers":k)}
+function dl(j){return j.deadlineKnown?daysLeft(j.expiresAt):"posted live"}
 function daysLeft(ts){const d=Math.ceil((ts*1000-Date.now())/86400000);return d<=0?"Closing":d+"d left"}
 function ago(ts){const d=Math.floor((Date.now()-ts*1000)/86400000);return d<1?"Today":d+"d ago"}
 function go(h){location.hash=h}
@@ -558,11 +560,11 @@ function jcardHTML(j){
   return `<div class="jcard" onclick="go('#/job/${j.id}')">
     <button class="savebtn ${j.saved?"saved":""}" onclick="event.stopPropagation();Jobs.toggleSave('${j.id}',this)">${saved}</button>
     <div class="top"><div class="av">${esc(j.company[0]||"J")}</div>
-      <div><h3>${esc(j.title)}</h3><div class="co">${esc(j.company)} ${j.isVerified?'<span class="badge">✓ verified</span>':""}</div></div></div>
+      <div><h3>${esc(j.title)}</h3><div class="co">${esc(j.company)} <span class="badge" style="background:rgba(99,102,241,.12);color:#4f46e5">${esc(srcName(j.source))}</span></div></div></div>
     <div class="meta"><span class="tag">${esc(j.category)}</span><span class="tag">${esc(j.remoteType)}</span><span class="tag">${esc(j.location)}</span></div>
     <div class="meta">${(j.skills||[]).slice(0,4).map(s=>`<span class="tag skill">${esc(s)}</span>`).join("")}</div>
     <div style="display:flex;justify-content:space-between;align-items:center">
-      <span class="sal">${fmtSal(j)}</span><span class="days">${daysLeft(j.expiresAt)}</span></div>
+      <span class="sal">${fmtSal(j)}</span><span class="days">${dl(j)}</span></div>
   </div>`;
 }
 
@@ -588,7 +590,7 @@ function liveCardHTML(j){
     <div class="meta"><span class="tag" style="background:rgba(99,102,241,.12)">${esc(tname)}</span><span class="tag">${esc(j.category)}</span><span class="tag">${esc(j.remoteType)}</span><span class="tag">${esc(j.location)}</span></div>
     <div class="meta">${(j.skills||[]).slice(0,4).map(s=>`<span class="tag skill">${esc(s)}</span>`).join("")}</div>
     <div style="display:flex;justify-content:space-between;align-items:center">
-      <span class="sal">${fmtSal(j)}</span><span class="days">${j.live?"live now":daysLeft(j.expiresAt)}</span></div>
+      <span class="sal">${fmtSal(j)}</span><span class="days">${dl(j)}</span></div>
   </div>`;
 }
 
