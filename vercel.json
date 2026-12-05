@@ -18,5 +18,8 @@
       "source": "/careers",
       "destination": "/jobs.html"
     }
+  ],
+  "regions": [
+    "sin1"
   ]
 }

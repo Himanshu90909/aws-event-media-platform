@@ -43,6 +43,7 @@ import json
 import os
 import re
 import time
+import urllib.error
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler
@@ -521,7 +522,35 @@ MS_REDIRECT = os.environ.get("MICROSOFT_REDIRECT_URI", "/api/mf/auth/callback/mi
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 
+def _parse_ts(v: str) -> float:
+    """Neon returns timestamptz as '2026-12-05 19:03:14.873125+00'. -> epoch seconds."""
+    import datetime as _dt
+    t = v.replace(" ", "T")
+    if re.search(r"[+-]\d\d$", t):
+        t += ":00"
+    try:
+        d = _dt.datetime.fromisoformat(t)
+    except ValueError:
+        return 0.0
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=_dt.timezone.utc)
+    return d.timestamp()
+
+
+def _neon_http(url: str):
+    """(https endpoint, connection string) for a Neon URL, else None.
+    Neon exposes SQL over HTTPS (port 443), so no TCP driver or pooled socket is needed:
+    ideal for serverless where connections go stale, and for hosts that only allow 443."""
+    m = re.match(r"^postgres(?:ql)?://[^@]+@([^/:]+)(?::\d+)?/", url or "")
+    return (f"https://{m.group(1)}/sql", url) if m and "neon.tech" in m.group(1) else None
+
+
+_NEON = _neon_http(DATABASE_URL)
+
+
 def _pg_ok() -> bool:
+    if _NEON:
+        return True
     try:
         import psycopg2  # noqa: F401
         return True
@@ -769,7 +798,11 @@ class MemStore:
 
     # -- jobs ---------------------------------------------------------
     def _add_job(self, **j):
-        jid = uuid.uuid4().hex
+        # Stable id derived from the source listing: the same posting gets the same id on every
+        # serverless instance and across restarts, so saved jobs / applications never dangle.
+        ext = j.get("external_id")
+        jid = (uuid.uuid5(uuid.NAMESPACE_URL, f"mediaflow:{j.get('source', 'seed')}:{ext}").hex
+               if ext else uuid.uuid4().hex)
         now = time.time()
         self.jobs[jid] = {
             "id": jid, "external_id": j.get("external_id"),
@@ -1263,117 +1296,89 @@ class MemStore:
 
 
 class PgStore(MemStore):
-    """PostgreSQL adapter (durable). All reads and writes go through Postgres;
-    the inherited in-memory dicts are only the seed source for first boot."""
+    """PostgreSQL adapter (durable). Everything that belongs to a USER (accounts, saved jobs,
+    applications, resumes, notifications, messages, ...) lives in Postgres. The public jobs
+    catalogue is a live feed (see opportunities_live) held in memory; a job row is written to
+    Postgres only when a user saves / applies to / reports it (so foreign keys stay valid)."""
     ephemeral = False
+    _TS_OIDS = {1184, 1114}          # timestamptz, timestamp
+    _NUM_OIDS = {1700}               # numeric
 
     def __init__(self):
-        super().__init__()          # seed source (used only for first-boot seeding)
+        super().__init__()          # builds the live catalogue (self.jobs)
         del self.__dict__["files"]  # un-shadow the files() method defined below
-        import psycopg2
-        self.pg = psycopg2.connect(DATABASE_URL)
-        self.pg.autocommit = True
+        self.pg = None
         self._migrate()
-        self._seed_if_empty()
 
-    def _conn_err(self, exc):
-        """True when exc means the serverless PG connection went stale."""
-        import psycopg2
-        return isinstance(exc, (psycopg2.InterfaceError, psycopg2.OperationalError))
-
-    def _reconnect(self):
-        import psycopg2
+    # -- transport -----------------------------------------------------
+    def _http(self, payload):
+        url, conn = _NEON
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers={
+            "Content-Type": "application/json", "Neon-Connection-String": conn})
         try:
-            self.pg.close()
-        except Exception:
-            pass
-        self.pg = psycopg2.connect(DATABASE_URL)
-        self.pg.autocommit = True
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            raise RuntimeError("postgres: " + e.read().decode("utf-8", "replace")[:300]) from None
+
+    @classmethod
+    def _decode(cls, res):
+        out = []
+        oids = {f["name"]: f["dataTypeID"] for f in res.get("fields", [])}
+        for row in res.get("rows", []):
+            d = {}
+            for k, v in row.items():
+                if v is not None:
+                    oid = oids.get(k)
+                    if oid in cls._TS_OIDS:
+                        v = _parse_ts(v)
+                    elif oid in cls._NUM_OIDS:
+                        v = float(v)
+                d[k] = v
+            out.append(d)
+        return out
 
     def _q(self, sql, args=()):
-        import datetime as _dt
-        from decimal import Decimal
-        # Serverless: the pooled connection can be closed by the proxy while
-        # the instance stays warm ("connection already closed"). Retry once
-        # on a stale-connection error after reconnecting.
-        for _attempt in range(2):
-            try:
-                with self.pg.cursor() as cur:
-                    cur.execute(sql, args)
-                    if cur.description:
-                        cols = [d[0] for d in cur.description]
-                        rows = []
-                        for r in cur.fetchall():
-                            row = {}
-                            for c, v in zip(cols, r):
-                                if isinstance(v, _dt.datetime):
-                                    v = v.timestamp()      # epoch float, matches in-memory format
-                                elif isinstance(v, _dt.date):
-                                    v = v.isoformat()
-                                elif isinstance(v, Decimal):
-                                    v = float(v)
-                                row[c] = v
-                            rows.append(row)
-                        return rows
-                    return []
-            except Exception as e:
-                if _attempt == 0 and self._conn_err(e):
-                    self._reconnect()
-                    continue
-                raise
+        def prep(v):
+            if isinstance(v, (dict, list)):
+                return json.dumps(v)
+            return v
+        # psycopg2 style (%s, %%) -> Postgres wire style ($1, %)
+        n = [0]
+
+        def _ph(m):
+            if m.group(0) == "%%":
+                return "%"
+            n[0] += 1
+            return f"${n[0]}"
+        sql = re.sub(r"%%|%s", _ph, sql)
+        res = self._http({"query": sql, "params": [prep(a) for a in args]})
+        return self._decode(res)
 
     def _migrate(self):
         from db.schema import SCHEMA_SQL
-        with self.pg.cursor() as cur:
-            cur.execute(SCHEMA_SQL)
+        stmts = [x.strip() for x in SCHEMA_SQL.split(";") if x.strip()]
+        self._http({"queries": [{"query": x, "params": []} for x in stmts]})
 
-    def _seed_if_empty(self):
-        if self._q("SELECT 1 AS x FROM jobs LIMIT 1"):
-            return
-        now = time.time()
-        for row in self.jobs.values():  # use the in-memory seed as source
-            self._q(
-                "INSERT INTO jobs (id, external_id, source, title, company, description, apply_url,"
-                " employment_type, experience_level, location, remote_type, salary_min, salary_max,"
-                " salary_currency, category, skills, posted_at, expires_at, is_verified,"
-                " type, created_at, updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
-                "to_timestamp(%s), to_timestamp(%s), %s, %s, to_timestamp(%s), to_timestamp(%s))"
-                " ON CONFLICT (source, external_id) DO NOTHING",
-                (row["id"], row["external_id"], row["source"], row["title"], row["company"],
-                 row["description"], row["apply_url"], row["employment_type"],
-                 row["experience_level"], row["location"], row["remote_type"], row["salary_min"],
-                 row["salary_max"], row["salary_currency"], row["category"],
-                 json.dumps(row["skills"]), row["posted_at"], row["expires_at"],
-                 row["is_verified"], row.get("type", "JOB"), now, now))
+    def _ensure_job(self, job_id):
+        """Persist a live-catalogue job the first time a user touches it (FK target)."""
+        j = self.jobs.get(job_id)
+        if not j:
+            return False
+        self._q(
+            "INSERT INTO jobs (id, external_id, source, title, company, description, apply_url,"
+            " employment_type, experience_level, location, remote_type, salary_min, salary_max,"
+            " salary_currency, category, skills, posted_at, expires_at, is_verified, type,"
+            " created_at, updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,"
+            "to_timestamp(%s), to_timestamp(%s), %s, %s, now(), now())"
+            " ON CONFLICT (id) DO NOTHING",
+            (j["id"], j["external_id"], j["source"], j["title"], j["company"], j["description"],
+             j["apply_url"], j["employment_type"], j["experience_level"], j["location"],
+             j["remote_type"], j["salary_min"], j["salary_max"], j["salary_currency"],
+             j["category"], json.dumps(j["skills"]), j["posted_at"], j["expires_at"],
+             j["is_verified"], j.get("type", "JOB")))
+        return True
 
-    def query_jobs(self, q, category, skill, location, remote, employment, experience, page, limit,
-                   jtype=None):
-        sql = "SELECT * FROM jobs WHERE expires_at > now()"
-        args = []
-        if jtype:
-            sql += " AND type = %s"; args.append(jtype)
-        if q:
-            sql += " AND (title ILIKE %s OR company ILIKE %s OR description ILIKE %s)"
-            args += [f"%{q}%"] * 3
-        if category:
-            sql += " AND category = %s"; args.append(category)
-        if skill:
-            sql += " AND skills @> %s::jsonb"; args.append(json.dumps([skill]))
-        if location:
-            sql += " AND location ILIKE %s"; args.append(f"%{location}%")
-        if remote:
-            sql += " AND remote_type = %s"; args.append(remote)
-        if employment:
-            sql += " AND employment_type = %s"; args.append(employment)
-        if experience:
-            sql += " AND experience_level = %s"; args.append(experience)
-        total = self._q("SELECT count(*) AS n FROM (" + sql + ") t", args)[0]["n"]
-        sql += " ORDER BY is_verified DESC, posted_at DESC LIMIT %s OFFSET %s"
-        args += [limit, (page - 1) * limit]
-        rows = self._q(sql, args)
-        return rows, total
-
-    # ---------------- users -------------------------------------------
     def upsert_user_identity(self, provider, subject, email, name, avatar):
         rows = self._q("SELECT u.* FROM identities i JOIN users u ON u.id = i.user_id "
                        "WHERE i.provider = %s AND i.provider_subject = %s", (provider, subject))
@@ -1418,23 +1423,34 @@ class PgStore(MemStore):
 
     # ---------------- job lookups --------------------------------------
     def get_job(self, jid):
-        try:
+        j = self.jobs.get(jid)          # live catalogue first
+        if j:
+            return j
+        try:                            # a job a user saved/applied to may have left the feed
             rows = self._q("SELECT * FROM jobs WHERE id = %s", (jid,))
         except Exception:
             return None
-        return rows[0] if rows else None
+        if not rows:
+            return None
+        r = rows[0]
+        r.setdefault("live", True)
+        r["skills"] = r.get("skills") or []
+        r.setdefault("deadline_known", False)
+        return r
 
     def similar_jobs(self, jid, limit=6):
         j = self.get_job(jid)
         if not j:
             return []
-        pool = self._q("SELECT * FROM jobs WHERE id <> %s AND expires_at > now()", (jid,))
+        now = time.time()
+        pool = [x for x in self.jobs.values() if x["id"] != jid and x["expires_at"] > now]
         pool.sort(key=lambda x: (x["category"] != j["category"],
                                  -len(set(x["skills"] or []) & set(j["skills"] or []))))
         return pool[:limit]
 
     # ---------------- saved ---------------------------------------------
     def save_job(self, uid, jid, note=""):
+        self._ensure_job(jid)
         self._q("INSERT INTO saved_jobs (user_id, job_id, note) VALUES (%s,%s,%s) "
                 "ON CONFLICT (user_id, job_id) DO UPDATE SET note = EXCLUDED.note",
                 (uid, jid, note or ""))
@@ -1456,6 +1472,7 @@ class PgStore(MemStore):
         rows = self._q("SELECT * FROM applications WHERE user_id = %s AND job_id = %s", (uid, jid))
         if rows:
             return rows[0], False
+        self._ensure_job(jid)
         aid = str(uuid.uuid4())
         self._q("INSERT INTO applications (id, user_id, job_id, status, status_history) "
                 "VALUES (%s,%s,%s,'SAVED',%s::jsonb)",
@@ -1681,6 +1698,7 @@ class PgStore(MemStore):
                        (limit,))
 
     def add_verification(self, job_id, status, note, actor):
+        self._ensure_job(job_id)
         self._q("INSERT INTO verification_events (id, job_id, status, note, actor)"
                 " VALUES (%s, %s, %s, %s, %s)",
                 (uuid.uuid4().hex, job_id, status, note, actor))
@@ -1691,6 +1709,7 @@ class PgStore(MemStore):
                        "ORDER BY created_at DESC LIMIT 20", (job_id,))
 
     def report_job(self, uid, job_id, reason, details):
+        self._ensure_job(job_id)
         rep_id = uuid.uuid4().hex
         self._q("INSERT INTO job_reports (id, user_id, job_id, reason, details)"
                 " VALUES (%s, %s, %s, %s, %s)", (rep_id, uid, job_id, reason, details or None))
@@ -1761,6 +1780,7 @@ class PgStore(MemStore):
         return rows[0] if rows else None
 
     def set_job_verification(self, jid, status, actor, note=""):
+        self._ensure_job(jid)
         self._q("UPDATE jobs SET is_verified = %s, last_verified_at = now(), "
                 "updated_at = now() WHERE id = %s", (status == "verified", jid))
         self.add_verification(jid, status, note, actor)

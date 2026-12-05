@@ -308,3 +308,13 @@ conditional state machine, `202/200/400/404` contract, and failure semantics wit
 
 **Demo features:** live progress polling, state-machine visualization, simulated worker failure mode
 (`"simulate": "failure"`), copyable cURL commands per job.
+
+## Persistence (Postgres on Neon)
+
+User data (accounts, saved jobs, applications, resumes, notifications, messages) is stored in
+PostgreSQL. Set `DATABASE_URL` to a Neon connection string in the Vercel project's environment
+variables; the app talks to Neon over HTTPS (port 443), so there is no TCP connection to go stale
+on serverless. Tables are created automatically on first boot. The jobs catalogue itself is a live
+feed (`api/opportunities_live.py`); a listing is written to Postgres only when a user saves,
+applies to, or reports it. `GET /api/mf/health` reports `"persistence": "postgres"` when active.
+The function is pinned to `sin1` in `vercel.json` to sit next to the Neon database.
