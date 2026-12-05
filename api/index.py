@@ -50,8 +50,10 @@ from urllib.parse import urlparse, parse_qs, unquote, urlencode
 
 try:                              # Vercel: repo root on sys.path
     from api import career as _career
+    from api import opportunities_live as _live
 except ImportError:               # tests / local: sibling module
     import career as _career
+    import opportunities_live as _live
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
 UUID_RE = re.compile(
@@ -791,64 +793,38 @@ class MemStore:
         }
 
     def _seed_jobs(self):
-        S = [
-            ("Senior Software Engineer", "Amazon", "Software Engineer", ["Java", "AWS", "SQL", "system design"], 3200000, 5200000, "Hyderabad, India", "Hybrid", 4, 21, True),
-            ("SDE II — Payments", "Razorpay", "SDE II", ["Java", "Kafka", "SQL", "Docker"], 2800000, 4200000, "Bengaluru, India", "On-site", 1, 14, True),
-            ("SDE III — Catalog Systems", "Flipkart", "SDE III", ["Java", "Spark", "Kafka", "system design"], 4500000, 6500000, "Bengaluru, India", "Hybrid", 3, 25, True),
-            ("Backend Engineer — Core Ledger", "Zerodha", "Backend Engineer", ["Go", "PostgreSQL", "Kafka", "system design"], 2400000, 4000000, "Bengaluru, India", "On-site", 6, 18, True),
-            ("Frontend Engineer — Design Systems", "Zoho", "Frontend Engineer", ["JavaScript", "TypeScript", "React"], 1400000, 2600000, "Chennai, India", "Hybrid", 2, 12, False),
-            ("Full-Stack Engineer", "Freshworks", "Full-Stack Engineer", ["TypeScript", "React", "Node.js", "AWS"], 1800000, 3200000, "Chennai, India", "Hybrid", 5, 30, True),
-            ("Platform Engineer — CI/CD", "Postman", "Platform Engineer", ["Kubernetes", "Terraform", "Go", "AWS"], 2800000, 4500000, "Bengaluru, India", "Remote", 8, 26, True),
-            ("DevOps Engineer", "Swiggy", "DevOps Engineer", ["Kubernetes", "Docker", "Terraform", "GCP"], 2200000, 3600000, "Bengaluru, India", "Hybrid", 4, 20, False),
-            ("Site Reliability Engineer", "Zomato", "Site Reliability Engineer", ["Kubernetes", "Go", "GCP", "system design"], 2400000, 3800000, "Gurugram, India", "Hybrid", 7, 22, True),
-            ("Cloud Engineer — Infra", "Infosys", "Cloud Engineer", ["AWS", "Azure", "Terraform", "Docker"], 1200000, 2200000, "Pune, India", "On-site", 10, 28, False),
-            ("Data Analyst — Growth", "CRED", "Data Analyst", ["SQL", "Python", "analytics"], 1500000, 2600000, "Bengaluru, India", "Remote", 3, 15, True),
-            ("Data Engineer — Streaming", "Meesho", "Data Engineer", ["Spark", "Kafka", "SQL", "Python"], 2000000, 3400000, "Bengaluru, India", "Hybrid", 6, 24, True),
-            ("Data Scientist — Pricing", "Ola", "Data Scientist", ["Python", "SQL", "NLP", "analytics"], 1800000, 3000000, "Bengaluru, India", "On-site", 9, 19, False),
-            ("Machine Learning Engineer", "Groww", "Machine Learning Engineer", ["Python", "LLM", "Spark", "AWS"], 2400000, 4200000, "Bengaluru, India", "Remote", 2, 16, True),
-            ("AI Engineer — Agents", "Noso Labs", "AI Engineer", ["Python", "LLM", "RAG", "CrewAI"], 2500000, 4000000, "Remote (India)", "Remote", 1, 10, True),
-            ("Applied Scientist — Search", "Microsoft", "Applied Scientist", ["Python", "NLP", "computer vision", "system design"], 3500000, 6000000, "Hyderabad, India", "Hybrid", 5, 27, True),
-            ("MLOps Engineer", "NVIDIA", "MLOps Engineer", ["Python", "Kubernetes", "Docker", "LLM"], 3000000, 5000000, "Pune, India", "Remote", 4, 23, True),
-            ("Security Engineer — AppSec", "PhonePe", "Security Engineer", ["system design", "Docker", "Python"], 2200000, 3800000, "Bengaluru, India", "Hybrid", 8, 21, False),
-            ("QA / Test Automation Engineer", "Mphasis", "QA / Test Automation Engineer", ["Java", "JavaScript", "Docker"], 900000, 1800000, "Pune, India", "Hybrid", 12, 30, False),
-            ("Mobile Engineer — Android", "Dream11", "Mobile Engineer", ["Kotlin", "Java", "system design"], 1800000, 3200000, "Mumbai, India", "On-site", 7, 18, True),
-            ("Embedded Engineer — Firmware", "Tata Elxsi", "Embedded Engineer", ["C++", "system design"], 1200000, 2400000, "Bengaluru, India", "On-site", 15, 26, False),
-            ("Product Manager — Fintech", "Jupiter", "Product Manager", ["analytics", "SQL", "system design"], 2500000, 4200000, "Bengaluru, India", "Remote", 6, 20, True),
-            ("Technical Writer — API Docs", "Hasura", "Technical Writer", ["JavaScript", "NLP"], 1000000, 2000000, "Remote (India)", "Remote", 5, 25, False),
-            ("UI/UX Designer — Product", "CRED", "UI/UX Designer", ["analytics"], 1200000, 2400000, "Bengaluru, India", "Hybrid", 9, 15, False),
-            ("Software Engineer Intern (2027)", "Google", "Internships", ["Python", "C++", "system design"], 0, 0, "Hyderabad, India", "On-site", 2, 12, True),
-            ("Data Science Intern", "Deloitte", "Internships", ["Python", "SQL", "analytics"], 0, 0, "Mumbai, India", "Hybrid", 4, 14, True),
-            ("AI/ML Intern — LLM Tooling", "HB Innovators", "Internships", ["Python", "LLM", "RAG"], 0, 0, "Remote (India)", "Remote", 1, 8, False),
-            ("Freelance — LLM Automation Builder", "Upwork Client", "Freelance / Contract", ["Python", "LLM", "n8n"], 0, 0, "Remote (Global)", "Remote", 1, 21, False),
-            ("Contract — React Dashboard Build", "Toptal Client", "Freelance / Contract", ["React", "TypeScript", "Node.js"], 0, 0, "Remote (Global)", "Remote", 3, 20, False),
-            ("Smart India Hackathon 2026 — Finals", "Govt. of India", "Hackathons", ["Python", "Java", "JavaScript"], 0, 0, "Delhi, India", "On-site", 1, 5, True),
-            ("HB Innovators Community Challenge — Agentic AI", "HB Innovators", "Hackathons", ["LLM", "RAG", "Python", "CrewAI"], 0, 0, "Online", "Remote", 1, 6, False),
-            ("Amazon ML Challenge 2026 — Final Round", "Amazon", "Hiring Challenges", ["Python", "Spark", "system design"], 0, 0, "Online", "Remote", 1, 4, True),
-            ("HackerRank Orchestrate Challenge", "HackerRank", "Hiring Challenges", ["Python", "NLP", "analytics"], 0, 0, "Online", "Remote", 2, 9, True),
-            ("AI Fellowship — Applied GenAI", "Fractal AI", "Fellowships", ["LLM", "RAG", "Python", "computer vision"], 0, 0, "Mumbai, India", "Hybrid", 10, 40, True),
-            ("Climate Tech Fellowship — Software", "Amazon Sustainability", "Fellowships", ["Python", "AWS", "analytics"], 0, 0, "Seattle, USA", "On-site", 12, 45, True),
-        ]
-        for row in S:
-            self._add_job(title=row[0], company=row[1], category=row[2], skills=row[3],
-                          salary_min=row[4] or None, salary_max=row[5] or None,
-                          location=row[6], remote_type=row[7], age_days=row[8],
-                          days_left=row[9], is_verified=row[10],
-                          description=(f"{row[0]} at {row[1]} ({row[2]}). We are building the "
-                                       f"next generation of our product and hiring hands-on "
-                                       f"engineers who care about craft, ownership and "
-                                       f"measurable impact. Stack highlights: "
-                                       f"{', '.join(row[3])}. Competitive compensation, "
-                                       "learning budget and a strong review culture."))
-        try:  # curated catalog (real programs, all types) from api/opportunities.json
-            p = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                             "opportunities.json")
-            with open(p, "r", encoding="utf-8") as f:
-                for it in json.load(f).get("items", []):
-                    it = dict(it)
-                    it.setdefault("source", "curated")
-                    self._add_job(**it)
+        """No hardcoded/fake listings. The catalogue is filled from real sources
+        (company boards, Unstop, Internshala, Devpost, MLH, ...) by refresh_live()."""
+        self._live_ts = 0.0
+        self._live_sources = {}
+        self.refresh_live()
+
+    def refresh_live(self, force=False):
+        """Sync self.jobs with the live feed (cached in the aggregator, 3h TTL)."""
+        now = time.time()
+        if not force and self.jobs and now - self._live_ts < 600:
+            return
+        try:
+            items, sources = _live.fetch_all(force=force)
         except Exception:
-            pass
+            return
+        if not items:
+            return
+        keep = {j["external_id"]: jid for jid, j in self.jobs.items() if j.get("external_id")}
+        fresh_ids = set()
+        for it in items:
+            ext = it["external_id"]
+            fresh_ids.add(ext)
+            if ext in keep:
+                continue
+            self._add_job(**{k: v for k, v in it.items() if k != "live"}, live=True)
+        # drop listings that vanished from the source (closed), except ones users saved/applied to
+        pinned = {a["job_id"] for a in self.apps.values()} | {x for v in self.saved.values() for x in v}
+        for ext, jid in keep.items():
+            if ext not in fresh_ids and jid not in pinned:
+                self.jobs.pop(jid, None)
+        self._live_ts = now
+        self._live_sources = sources
 
     # -- users --------------------------------------------------------
     def upsert_user_identity(self, provider, subject, email, name, avatar):
@@ -921,7 +897,10 @@ class MemStore:
             items = [j for j in items if j["employment_type"] == employment]
         if experience:
             items = [j for j in items if j["experience_level"] == experience]
-        items.sort(key=lambda j: (not j["is_verified"], -(j["posted_at"] or 0)))
+        items.sort(key=lambda j: -_live.relevance({
+            "type": j.get("type", "JOB"), "location": j["location"], "remote_type": j["remote_type"],
+            "is_verified": j["is_verified"], "title": j["title"], "skills": j["skills"],
+            "age_days": max(0.0, (now - (j["posted_at"] or now)) / 86400)}))
         total = len(items)
         return items[(page - 1) * limit: page * limit], total
 
@@ -2238,38 +2217,27 @@ class MFHandler(handler):
             return self._send(404, envelope(None, error={"code": "NOT_FOUND",
                                                          "message": "Unknown /me route"}))
 
+        # ---------------- live feed status / refresh ----------------
+        if head == "sources" and n == 1 and method == "GET":
+            _store.refresh_live()
+            src = getattr(_store, "_live_sources", {})
+            return self._send(200, envelope({
+                "total": len(_store.jobs), "lastRefresh": getattr(_store, "_live_ts", 0),
+                "sources": src,
+                "byType": {t: sum(1 for j in _store.jobs.values() if j.get("type") == t) for t in JTYPES}}))
+
         # ---------------- live discover ----------------
         if head == "discover" and n == 1 and method == "GET":
             page, limit = self._page(q)
             g = lambda k: q.get(k, [None])[0]
-            jtype = g("type")
-            qq = g("q")
-            try:
-                live, sources = _discover_live()
-            except Exception:
-                live, sources = [], {}
-            try:
-                cat_items, _ = _store.query_jobs(qq, g("category"), g("skill"),
-                                                 g("location"), g("remote"),
-                                                 g("employmentType"), g("experience"),
-                                                 1, 200, jtype=jtype)
-            except Exception:
-                cat_items = []
-            merged = [job_public(j) for j in cat_items] + [job_public(j) for j in live]
-            if jtype:
-                merged = [m for m in merged if m.get("type") == jtype]
-            if qq:
-                ql = qq.lower()
-                merged = [m for m in merged
-                          if ql in m["title"].lower() or ql in m["company"].lower()
-                          or any(ql in sk.lower() for sk in m.get("skills", []))]
-            merged.sort(key=lambda m: (m.get("live") is True, -(m["postedAt"] or 0)))
-            total = len(merged)
-            start = (page - 1) * limit
+            items, total = _store.query_jobs(g("q"), g("category"), g("skill"), g("location"),
+                                             g("remote"), g("employmentType"), g("experience"),
+                                             page, limit, jtype=g("type"))
+            src = getattr(_store, "_live_sources", {})
             return self._send(200, envelope(
-                {"jobs": merged[start:start + limit],
-                 "liveSources": sources, "liveCount": len(live),
-                 "types": JTYPES},
+                {"jobs": [job_public(j) for j in items],
+                 "liveSources": {k: v for k, v in src.items() if isinstance(v, int) and v > 0},
+                 "liveCount": total, "types": JTYPES},
                 self._meta(page, limit, total)))
 
         # ---------------- jobs ----------------
