@@ -386,7 +386,8 @@ def relevance(it: dict) -> float:
 # ---------------------------------------------------------------- aggregate
 _CACHE = {"ts": 0.0, "items": [], "sources": {}}
 TTL = 3 * 3600
-_DISK = "/tmp/mf_live_feed.json"
+SCHEMA = 3   # bump when the item shape changes: invalidates stale disk caches
+_DISK = f"/tmp/mf_live_feed_v{SCHEMA}.json"
 
 
 def _load_disk():

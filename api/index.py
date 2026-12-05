@@ -790,7 +790,9 @@ class MemStore:
             "posted_by_employer": j.get("posted_by_employer"),
             "sponsored": bool(j.get("sponsored", False)),
             "created_at": now, "updated_at": now,
+            "live": bool(j.get("live")), "deadline_known": bool(j.get("deadline_known")),
         }
+        return jid
 
     def _seed_jobs(self):
         """No hardcoded/fake listings. The catalogue is filled from real sources
@@ -817,7 +819,7 @@ class MemStore:
             fresh_ids.add(ext)
             if ext in keep:
                 continue
-            self._add_job(**{k: v for k, v in it.items() if k != "live"}, live=True)
+            self._add_job(**it)
         # drop listings that vanished from the source (closed), except ones users saved/applied to
         pinned = {a["job_id"] for a in self.apps.values()} | {x for v in self.saved.values() for x in v}
         for ext, jid in keep.items():
@@ -877,6 +879,7 @@ class MemStore:
     # -- jobs queries -------------------------------------------------
     def query_jobs(self, q, category, skill, location, remote, employment, experience, page, limit,
                    jtype=None):
+        self.refresh_live()          # re-syncs from the live feed at most every 10 min
         now = time.time()
         items = [j for j in self.jobs.values() if j["expires_at"] > now]
         if jtype:
